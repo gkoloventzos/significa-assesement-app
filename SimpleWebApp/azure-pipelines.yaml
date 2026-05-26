@@ -1,0 +1,91 @@
+trigger:
+- master
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  buildConfiguration: 'Release'
+  projectPath: 'SimpleWebApp/SimpleWebApp.csproj'
+  imageName: 'docker.io/$(dockerUsername)/gkoloven-significa'
+  latestTag: 'latest'
+
+steps:
+
+- task: UseDotNet@2
+  inputs:
+    packageType: 'sdk'
+    version: '8.0.x'
+
+- task: DotNetCoreCLI@2
+  displayName: 'Restore'
+  inputs:
+    command: 'restore'
+    projects: '$(projectPath)'
+
+- task: DotNetCoreCLI@2
+  displayName: 'Build'
+  inputs:
+    command: 'build'
+    projects: '$(projectPath)'
+    arguments: '--configuration $(buildConfiguration) --no-restore'
+
+- task: DotNetCoreCLI@2
+  displayName: 'Publish Application'
+  inputs:
+    command: 'publish'
+    publishWebProjects: false
+    projects: '$(projectPath)'
+    arguments: >
+      --configuration $(buildConfiguration)
+      --output $(publishDir)
+    zipAfterPublish: false
+
+- task: CopyFiles@2
+  displayName: 'Copy Dockerfile'
+  inputs:
+    SourceFolder: 'SimpleWebApp'
+    Contents: |
+      Dockerfile
+      .dockerignore
+    TargetFolder: '$(Build.ArtifactStagingDirectory)'
+
+- task: PublishBuildArtifacts@1
+  displayName: 'Publish Container Artifacts'
+  inputs:
+    PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+    ArtifactName: 'container-artifacts'
+    publishLocation: 'Container'
+
+- task: Docker@2
+  displayName: Docker Login
+  inputs:
+    command: login
+    containerRegistry: 'docker-connection'
+
+- task: Docker@2
+  displayName: 'Build Docker Image'
+  inputs:
+    command: 'build'
+    Dockerfile: 'SimpleWebApp/Dockerfile'
+    repository: $(imageName)
+    tags: |
+      $(Build.BuildId)
+      $(latestTag)
+    arguments: '--provenance=false'
+
+- task: Docker@2
+  displayName: 'Push'
+  condition: eq(variables['Build.SourceBranch'], 'refs/heads/master')
+  inputs:
+    command: push
+    repository: $(imageName)
+    tags: |
+      $(Build.BuildId)
+      $(latestTag)
+  env:
+    DOCKER_BUILDKIT: 1
+
+- script: docker logout
+  displayName: Docker Logout (Self-hosted only)
+  condition: ne(variables['Agent.OS'], 'Windows_NT')
